@@ -12,6 +12,7 @@ import com.snoozecontrol.scheduler.AlarmScheduler
 import com.snoozecontrol.util.UpcomingAlarmNotificationManager
 import com.snoozecontrol.util.WeatherInfo
 import com.snoozecontrol.util.WeatherRepository
+import com.snoozecontrol.widget.SnoozeControlWidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +35,14 @@ class AlarmViewModel @Inject constructor(
 
     val isProUser: StateFlow<Boolean> = billingRepository.isProUser
 
+    val formattedProPrice: StateFlow<String?> = billingRepository.productDetails
+        .map { details -> details?.oneTimePurchaseOfferDetails?.formattedPrice }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = null
+        )
+
     fun isDebugProEnabled(): Boolean = billingRepository.isDebugProEnabled()
 
     fun toggleDebugProOverride(): Boolean = billingRepository.toggleDebugProOverride()
@@ -41,8 +50,15 @@ class AlarmViewModel @Inject constructor(
     fun launchBillingFlow(activity: Activity): Boolean =
         billingRepository.launchBillingFlow(activity)
 
+    fun restorePurchases() {
+        billingRepository.queryPurchases()
+    }
+
     private val _weatherInfo = MutableStateFlow<WeatherInfo?>(null)
     val weatherInfo = _weatherInfo.asStateFlow()
+
+    private val _isWeatherRefreshing = MutableStateFlow(false)
+    val isWeatherRefreshing: StateFlow<Boolean> = _isWeatherRefreshing.asStateFlow()
 
     private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -69,10 +85,16 @@ class AlarmViewModel @Inject constructor(
 
     fun getCurrentWeather(forceRefresh: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
-            _weatherInfo.value = WeatherRepository.fetchCurrentWeather(
-                getApplication(),
-                forceRefresh = forceRefresh
-            )
+            _isWeatherRefreshing.value = true
+            try {
+                _weatherInfo.value = WeatherRepository.fetchCurrentWeather(
+                    getApplication(),
+                    forceRefresh = forceRefresh
+                )
+                SnoozeControlWidgetUpdater.refreshAsync(getApplication())
+            } finally {
+                _isWeatherRefreshing.value = false
+            }
         }
     }
 

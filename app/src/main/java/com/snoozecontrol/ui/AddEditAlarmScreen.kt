@@ -1,21 +1,29 @@
 package com.snoozecontrol.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,7 +42,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Vibration
@@ -44,6 +54,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,11 +75,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -76,7 +86,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.snoozecontrol.R
+import com.snoozecontrol.model.CalendarSourceEntity
 import com.snoozecontrol.model.ChallengeType
+import com.snoozecontrol.model.TaskEntity
+import com.snoozecontrol.ui.theme.LocalAppDarkTheme
 import com.snoozecontrol.ui.theme.SnoozeControlTheme
 import com.snoozecontrol.util.Utils
 import com.snoozecontrol.viewmodel.AddEditAlarmUiState
@@ -102,6 +115,8 @@ fun AddEditAlarmScreen(
     onSetStep: (Int) -> Unit = {},
     onUnlockProClick: () -> Unit = {},
     onToggleDebugMode: (Boolean) -> Unit = {},
+    onToggleCalendarLink: (Long) -> Unit = {},
+    onToggleTaskLink: (Long) -> Unit = {},
     onSave: () -> Unit,
     onBack: () -> Unit,
     onRegisterBarcodeClick: () -> Unit
@@ -141,12 +156,12 @@ fun AddEditAlarmScreen(
         bottomBar = {
             Surface(
                 color = MaterialTheme.colorScheme.background,
-                tonalElevation = 8.dp,
-                modifier = Modifier.navigationBarsPadding()
+                tonalElevation = 8.dp
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .padding(horizontal = 20.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -208,24 +223,28 @@ fun AddEditAlarmScreen(
         },
         containerColor = Color.Transparent
     ) { innerPadding ->
-        val isDark = isSystemInDarkTheme()
+        val isDark = LocalAppDarkTheme.current
+        val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+        val background = MaterialTheme.colorScheme.background
+        val backgroundBrush = remember(primaryContainer, background, isDark) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    primaryContainer.copy(alpha = if (isDark) 0.65f else 0.70f),
+                    primaryContainer.copy(alpha = if (isDark) 0.25f else 0.30f),
+                    background
+                )
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.65f else 0.70f),
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.25f else 0.30f),
-                            MaterialTheme.colorScheme.background
-                        )
-                    )
-                )
+                .background(backgroundBrush)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
                     .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 16.dp),
@@ -235,35 +254,55 @@ fun AddEditAlarmScreen(
                 ThreeDotsStepIndicator(currentStep = uiState.currentStep)
 
                 // STEP CONTENT WIZARD
-                when (uiState.currentStep) {
-                    1 -> StepOneTime(
-                        hour12 = uiState.hour12,
-                        minute = uiState.minute,
-                        isAm = uiState.isAm,
-                        onHourChange = onHourChange,
-                        onMinuteChange = onMinuteChange,
-                        onAmPmChange = onAmPmChange
-                    )
+                AnimatedContent(
+                    targetState = uiState.currentStep,
+                    transitionSpec = {
+                        val isForward = targetState >= initialState
+                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) {
+                            if (isForward) it / 6 else -it / 6
+                        } + fadeIn(tween(220, easing = FastOutSlowInEasing))) togetherWith
+                                (slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) {
+                                    if (isForward) -it / 6 else it / 6
+                                } + fadeOut(tween(180)))
+                    },
+                    label = "wizardStepTransition"
+                ) { step ->
+                    when (step) {
+                        1 -> StepOneTime(
+                            hour12 = uiState.hour12,
+                            minute = uiState.minute,
+                            isAm = uiState.isAm,
+                            onHourChange = onHourChange,
+                            onMinuteChange = onMinuteChange,
+                            onAmPmChange = onAmPmChange
+                        )
 
-                    2 -> StepTwoWakeMethod(
-                        challengeType = uiState.challengeType,
-                        targetBarcode = uiState.targetBarcode,
-                        isProUser = uiState.isProUser,
-                        onChallengeTypeChange = onChallengeTypeChange,
-                        onRegisterBarcodeClick = onRegisterBarcodeClick,
-                        onOpenPaywall = { showPaywallSheet = true }
-                    )
+                        2 -> StepTwoWakeMethod(
+                            challengeType = uiState.challengeType,
+                            targetBarcode = uiState.targetBarcode,
+                            isProUser = uiState.isProUser,
+                            onChallengeTypeChange = onChallengeTypeChange,
+                            onRegisterBarcodeClick = onRegisterBarcodeClick,
+                            onOpenPaywall = { showPaywallSheet = true }
+                        )
 
-                    3 -> StepThreeSchedule(
-                        ringtoneTitle = uiState.ringtoneTitle,
-                        onSelectRingtoneClick = onSelectRingtoneClick,
-                        snoozeDurationMinutes = uiState.snoozeDurationMinutes,
-                        onSnoozeDurationChange = onSnoozeDurationChange,
-                        isBedtimeReminderEnabled = uiState.isBedtimeReminderEnabled,
-                        onBedtimeReminderToggle = onBedtimeReminderToggle,
-                        selectedDays = uiState.selectedDays,
-                        onDaysChange = onDaysChange
-                    )
+                        3 -> StepThreeSchedule(
+                            ringtoneTitle = uiState.ringtoneTitle,
+                            onSelectRingtoneClick = onSelectRingtoneClick,
+                            snoozeDurationMinutes = uiState.snoozeDurationMinutes,
+                            onSnoozeDurationChange = onSnoozeDurationChange,
+                            isBedtimeReminderEnabled = uiState.isBedtimeReminderEnabled,
+                            onBedtimeReminderToggle = onBedtimeReminderToggle,
+                            selectedDays = uiState.selectedDays,
+                            onDaysChange = onDaysChange,
+                            availableCalendars = uiState.availableCalendars,
+                            availableManualTasks = uiState.availableManualTasks,
+                            linkedCalendarIds = uiState.linkedCalendarIds,
+                            linkedTaskIds = uiState.linkedTaskIds,
+                            onToggleCalendarLink = onToggleCalendarLink,
+                            onToggleTaskLink = onToggleTaskLink
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(32.dp))
@@ -641,7 +680,13 @@ fun StepThreeSchedule(
     isBedtimeReminderEnabled: Boolean,
     onBedtimeReminderToggle: (Boolean) -> Unit,
     selectedDays: Set<Int>,
-    onDaysChange: (Set<Int>) -> Unit
+    onDaysChange: (Set<Int>) -> Unit,
+    availableCalendars: List<CalendarSourceEntity> = emptyList(),
+    availableManualTasks: List<TaskEntity> = emptyList(),
+    linkedCalendarIds: Set<Long> = emptySet(),
+    linkedTaskIds: Set<Long> = emptySet(),
+    onToggleCalendarLink: (Long) -> Unit = {},
+    onToggleTaskLink: (Long) -> Unit = {}
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -678,13 +723,128 @@ fun StepThreeSchedule(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // 4. BEDTIME REMINDER CARD (Hidden for now)
+        // 4. LINKED TASKS & SCHEDULES CARD
+        LinkedTasksCard(
+            availableCalendars = availableCalendars,
+            availableManualTasks = availableManualTasks,
+            linkedCalendarIds = linkedCalendarIds,
+            linkedTaskIds = linkedTaskIds,
+            onToggleCalendarLink = onToggleCalendarLink,
+            onToggleTaskLink = onToggleTaskLink
+        )
+
+        // 5. BEDTIME REMINDER CARD (Hidden for now)
         /*
         BedtimeReminderCard(
             isEnabled = isBedtimeReminderEnabled,
             onToggle = onBedtimeReminderToggle
         )
         */
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun LinkedTasksCard(
+    availableCalendars: List<CalendarSourceEntity>,
+    availableManualTasks: List<TaskEntity>,
+    linkedCalendarIds: Set<Long>,
+    linkedTaskIds: Set<Long>,
+    onToggleCalendarLink: (Long) -> Unit,
+    onToggleTaskLink: (Long) -> Unit
+) {
+    val hasLinks = linkedCalendarIds.isNotEmpty() || linkedTaskIds.isNotEmpty()
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Checklist,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Morning Briefing Tasks",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Text(
+                text = if (hasLinks) {
+                    "Only selected schedules/tasks will be shown & spoken after dismissing this alarm."
+                } else {
+                    "Default: shows all tasks scheduled for today. Tap below to link specific schedules or tasks."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (availableCalendars.isEmpty() && availableManualTasks.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "No schedules or manual tasks yet. Add them anytime in the Tasks tab.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    availableCalendars.forEach { cal ->
+                        val selected = cal.id in linkedCalendarIds
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onToggleCalendarLink(cal.id) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (selected) Icons.Default.Check else Icons.Default.CalendarMonth,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(cal.name) }
+                        )
+                    }
+                    availableManualTasks.forEach { task ->
+                        val selected = task.id in linkedTaskIds
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onToggleTaskLink(task.id) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (selected) Icons.Default.Check else Icons.Default.Checklist,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(task.title) }
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1006,7 +1166,8 @@ fun WheelColumn(
         ) {
             items(
                 count = infiniteCount,
-                key = { index -> index }
+                key = { index -> index },
+                contentType = { "wheel_item" }
             ) { index ->
                 val itemValue = items[index % count]
                 val isSelected = itemValue == selectedValue
@@ -1025,9 +1186,11 @@ fun WheelColumn(
                         fontSize = 24.sp,
                         fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Normal,
                         color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .alpha(alpha)
-                            .scale(scale)
+                        modifier = Modifier.graphicsLayer {
+                            this.alpha = alpha
+                            this.scaleX = scale
+                            this.scaleY = scale
+                        }
                     )
                 }
             }

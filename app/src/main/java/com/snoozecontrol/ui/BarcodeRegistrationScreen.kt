@@ -2,13 +2,13 @@ package com.snoozecontrol.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -114,6 +115,7 @@ fun BarcodeRegistrationScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
+                    .consumeWindowInsets(padding)
             ) {
                 if (detectedBarcode == null) {
                     Column(
@@ -327,43 +329,44 @@ fun BarcodeRegistrationScreen(
 
 @Composable
 fun ViewfinderOverlay(isDetected: Boolean) {
-    val borderColor by animateColorAsState(
+    val borderColorState = animateColorAsState(
         targetValue = if (isDetected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.5f),
         label = "borderColor"
     )
 
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val width = size.width
-        val height = size.height
-        val viewfinderSize = width * 0.7f
-        val left = (width - viewfinderSize) / 2
-        val top = (height - viewfinderSize) / 2
-        val rect = Rect(left, top, left + viewfinderSize, top + viewfinderSize)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val width = size.width
+                val height = size.height
+                val viewfinderSize = width * 0.7f
+                val left = (width - viewfinderSize) / 2f
+                val top = (height - viewfinderSize) / 2f
+                val cornerRadius = CornerRadius(32.dp.toPx())
+                val rect = Rect(left, top, left + viewfinderSize, top + viewfinderSize)
+                val cutoutPath = Path().apply {
+                    addRoundRect(RoundRect(rect, cornerRadius))
+                }
+                val topLeft = Offset(left, top)
+                val rectSize = Size(viewfinderSize, viewfinderSize)
+                val stroke = Stroke(width = 4.dp.toPx())
+                val scrimColor = Color.Black.copy(alpha = 0.5f)
 
-        // Draw darkened background with a cutout
-        clipPath(
-            path = Path().apply {
-                addRoundRect(
-                    RoundRect(
-                        rect,
-                        CornerRadius(32.dp.toPx())
+                onDrawBehind {
+                    clipPath(path = cutoutPath, clipOp = ClipOp.Difference) {
+                        drawRect(color = scrimColor)
+                    }
+                    drawRoundRect(
+                        color = borderColorState.value,
+                        topLeft = topLeft,
+                        size = rectSize,
+                        cornerRadius = cornerRadius,
+                        style = stroke
                     )
-                )
-            },
-            clipOp = ClipOp.Difference
-        ) {
-            drawRect(color = Color.Black.copy(alpha = 0.5f))
-        }
-
-        // Draw viewfinder border
-        drawRoundRect(
-            color = borderColor,
-            topLeft = Offset(left, top),
-            size = Size(viewfinderSize, viewfinderSize),
-            cornerRadius = CornerRadius(32.dp.toPx()),
-            style = Stroke(width = 4.dp.toPx())
-        )
-    }
+                }
+            }
+    )
 }
 
 @Preview(showBackground = true)

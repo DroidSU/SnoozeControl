@@ -124,9 +124,6 @@ fun BarcodeScannerView(
             }, ContextCompat.getMainExecutor(ctx))
             previewView
         },
-        update = { _ ->
-            boundCamera?.cameraControl?.enableTorch(isTorchEnabled)
-        },
         modifier = modifier.fillMaxSize()
     )
 }

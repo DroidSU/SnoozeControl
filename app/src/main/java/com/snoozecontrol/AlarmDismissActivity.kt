@@ -14,6 +14,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -93,54 +99,66 @@ class AlarmDismissActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    if (uiState.showMorningDashboard) {
-                        MorningDashboardScreen(
-                            weatherInfo = weatherInfo,
-                            isWeatherLoading = uiState.isWeatherLoading,
-                            quote = uiState.quote,
-                            userName = uiState.userName,
-                            onStartDayClick = { finishAndRemoveTask() }
-                        )
-                    } else {
-                        AlarmDismissScreen(
-                            isSuccess = uiState.isDismissed,
-                            challengeType = uiState.challengeType,
-                            equation = uiState.equation,
-                            answerInput = uiState.answerInput,
-                            errorMessage = uiState.errorMessage,
-                            canSnooze = uiState.canSnooze,
-                            snoozeDurationMinutes = uiState.snoozeDurationMinutes,
-                            remainingSnoozes = uiState.remainingSnoozes,
-                            shakeProgress = uiState.shakeProgress,
-                            currentShakes = uiState.currentShakes,
-                            requiredShakes = uiState.requiredShakes,
-                            failedAttempts = uiState.failedAttempts,
-                            isProUser = uiState.isProUser,
-                            isDebugMode = uiState.isDebugProEnabled,
-                            onAnswerChange = viewModel::onAnswerChange,
-                            onBarcodeScanned = { scannedBarcode ->
-                                viewModel.onBarcodeScanned(scannedBarcode) {}
-                            },
-                            onBarcodeScanFailed = viewModel::onBarcodeScanFailed,
-                            onDismissClick = {
-                                viewModel.onDismissClick()
-                            },
-                            onEmergencyBypassClick = {
-                                viewModel.emergencyBypass {}
-                            },
-                            onShakeFallbackClick = {
-                                viewModel.switchToShakeEmergencyFallback()
-                            },
-                            onSnoozeClick = {
-                                viewModel.snoozeAlarm(this@AlarmDismissActivity) {}
-                            },
-                            onUnlockProClick = {
-                                viewModel.launchBillingFlow(this@AlarmDismissActivity)
-                            },
-                            onToggleDebugMode = {
-                                viewModel.toggleDebugProOverride()
-                            }
-                        )
+                    AnimatedContent(
+                        targetState = uiState.showMorningDashboard,
+                        transitionSpec = {
+                            fadeIn(tween(280, easing = FastOutSlowInEasing)) togetherWith
+                                    fadeOut(tween(200, easing = FastOutSlowInEasing))
+                        },
+                        label = "dismissToDashboardTransition"
+                    ) { showDashboard ->
+                        if (showDashboard) {
+                            MorningDashboardScreen(
+                                weatherInfo = weatherInfo,
+                                isWeatherLoading = uiState.isWeatherLoading,
+                                quote = uiState.quote,
+                                userName = uiState.userName,
+                                tasks = uiState.todayTasks,
+                                tasksExplicitlyLinked = uiState.tasksExplicitlyLinked,
+                                onToggleTaskComplete = viewModel::toggleDashboardTaskCompletion,
+                                onStartDayClick = { finishAndRemoveTask() }
+                            )
+                        } else {
+                            AlarmDismissScreen(
+                                isSuccess = uiState.isDismissed,
+                                challengeType = uiState.challengeType,
+                                equation = uiState.equation,
+                                answerInput = uiState.answerInput,
+                                errorMessage = uiState.errorMessage,
+                                canSnooze = uiState.canSnooze,
+                                snoozeDurationMinutes = uiState.snoozeDurationMinutes,
+                                remainingSnoozes = uiState.remainingSnoozes,
+                                shakeProgress = uiState.shakeProgress,
+                                currentShakes = uiState.currentShakes,
+                                requiredShakes = uiState.requiredShakes,
+                                failedAttempts = uiState.failedAttempts,
+                                isProUser = uiState.isProUser,
+                                isDebugMode = uiState.isDebugProEnabled,
+                                onAnswerChange = viewModel::onAnswerChange,
+                                onBarcodeScanned = { scannedBarcode ->
+                                    viewModel.onBarcodeScanned(scannedBarcode) {}
+                                },
+                                onBarcodeScanFailed = viewModel::onBarcodeScanFailed,
+                                onDismissClick = {
+                                    viewModel.onDismissClick()
+                                },
+                                onEmergencyBypassClick = {
+                                    viewModel.emergencyBypass {}
+                                },
+                                onShakeFallbackClick = {
+                                    viewModel.switchToShakeEmergencyFallback()
+                                },
+                                onSnoozeClick = {
+                                    viewModel.snoozeAlarm(this@AlarmDismissActivity) {}
+                                },
+                                onUnlockProClick = {
+                                    viewModel.launchBillingFlow(this@AlarmDismissActivity)
+                                },
+                                onToggleDebugMode = {
+                                    viewModel.toggleDebugProOverride()
+                                }
+                            )
+                        }
                     }
                 }
             }

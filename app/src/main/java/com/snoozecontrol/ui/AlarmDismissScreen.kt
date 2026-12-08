@@ -17,21 +17,24 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,8 +72,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -81,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.snoozecontrol.R
 import com.snoozecontrol.model.ChallengeType
+import com.snoozecontrol.ui.theme.LocalAppDarkTheme
 import com.snoozecontrol.ui.theme.SnoozeControlTheme
 import com.snoozecontrol.ui.theme.SuccessGreen
 
@@ -113,17 +117,6 @@ fun AlarmDismissScreen(
     BackHandler(enabled = !isSuccess) {
         // Prevent back gesture exit while alarm is ringing/active
     }
-
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.5f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
 
     val scaleAnim by animateFloatAsState(
         targetValue = if (isSuccess) 1f else 0f,
@@ -173,17 +166,7 @@ fun AlarmDismissScreen(
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = pulseAlpha)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Alarm,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(8.dp)
-                                )
-                            }
+                            PulsingAlarmIconBadge()
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
@@ -376,26 +359,28 @@ fun AlarmDismissScreen(
                 }
             }
         } else {
-            val isDark = isSystemInDarkTheme()
+            val isDark = LocalAppDarkTheme.current
+            val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+            val background = MaterialTheme.colorScheme.background
+            val backgroundBrush = remember(primaryContainer, background, isDark) {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        primaryContainer.copy(alpha = if (isDark) 0.65f else 0.70f),
+                        primaryContainer.copy(alpha = if (isDark) 0.25f else 0.30f),
+                        background
+                    )
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.65f else 0.70f),
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.25f else 0.30f),
-                                MaterialTheme.colorScheme.background
-                            )
-                        )
-                    )
+                    .background(backgroundBrush)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .imePadding()
+                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 24.dp, vertical = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -406,27 +391,7 @@ fun AlarmDismissScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.padding(top = 12.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Surface(
-                                modifier = Modifier.size(80.dp),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f * pulseAlpha)
-                            ) {}
-                            Surface(
-                                modifier = Modifier.size(60.dp),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Alarm,
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .padding(14.dp)
-                                        .fillMaxSize(),
-                                    tint = MaterialTheme.colorScheme.onPrimary
-                                )
-                            }
-                        }
+                        PulsingMissionIcon()
 
                         Spacer(modifier = Modifier.height(12.dp))
 
@@ -807,7 +772,10 @@ fun AlarmDismissScreen(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
-                    modifier = Modifier.scale(scaleAnim)
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = scaleAnim
+                        scaleY = scaleAnim
+                    }
                 ) {
                     Surface(
                         modifier = Modifier.size(110.dp),
@@ -1149,6 +1117,72 @@ fun QuickCalculatorSheet(
                     fontSize = 15.sp
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PulsingAlarmIconBadge() {
+    val infiniteTransition = rememberInfiniteTransition(label = "pulseBadge")
+    val pulseAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.5f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseAlpha"
+    )
+    Box(contentAlignment = Alignment.Center) {
+        Surface(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer { alpha = pulseAlpha },
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary
+        ) {}
+        Icon(
+            imageVector = Icons.Default.Alarm,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.padding(8.dp)
+        )
+    }
+}
+
+@Composable
+private fun PulsingMissionIcon() {
+    val infiniteTransition = rememberInfiniteTransition(label = "pulseMission")
+    val pulseAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.5f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseAlpha"
+    )
+    Box(contentAlignment = Alignment.Center) {
+        Surface(
+            modifier = Modifier
+                .size(80.dp)
+                .graphicsLayer { alpha = 0.15f * pulseAlpha },
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary
+        ) {}
+        Surface(
+            modifier = Modifier.size(60.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary
+        ) {
+            Icon(
+                imageVector = Icons.Default.Alarm,
+                contentDescription = null,
+                modifier = Modifier
+                    .padding(14.dp)
+                    .fillMaxSize(),
+                tint = MaterialTheme.colorScheme.onPrimary
+            )
         }
     }
 }

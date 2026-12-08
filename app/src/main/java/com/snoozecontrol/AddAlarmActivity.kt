@@ -11,6 +11,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -138,7 +144,43 @@ class AddAlarmActivity : ComponentActivity() {
                 ) {
                     NavHost(
                         navController = navController,
-                        startDestination = "add_edit_alarm"
+                        startDestination = "add_edit_alarm",
+                        enterTransition = {
+                            slideInHorizontally(
+                                tween(
+                                    260,
+                                    easing = FastOutSlowInEasing
+                                )
+                            ) { it / 4 } +
+                                    fadeIn(tween(220, easing = FastOutSlowInEasing))
+                        },
+                        exitTransition = {
+                            slideOutHorizontally(
+                                tween(
+                                    240,
+                                    easing = FastOutSlowInEasing
+                                )
+                            ) { -it / 10 } +
+                                    fadeOut(tween(180))
+                        },
+                        popEnterTransition = {
+                            slideInHorizontally(
+                                tween(
+                                    240,
+                                    easing = FastOutSlowInEasing
+                                )
+                            ) { -it / 10 } +
+                                    fadeIn(tween(220, easing = FastOutSlowInEasing))
+                        },
+                        popExitTransition = {
+                            slideOutHorizontally(
+                                tween(
+                                    240,
+                                    easing = FastOutSlowInEasing
+                                )
+                            ) { it / 4 } +
+                                    fadeOut(tween(180))
+                        }
                     ) {
                         composable("add_edit_alarm") { backStackEntry ->
                             val barcodeResult by backStackEntry.savedStateHandle
@@ -173,6 +215,8 @@ class AddAlarmActivity : ComponentActivity() {
                                 onSetStep = viewModel::setStep,
                                 onUnlockProClick = { viewModel.launchBillingFlow(this@AddAlarmActivity) },
                                 onToggleDebugMode = { viewModel.toggleDebugProOverride() },
+                                onToggleCalendarLink = viewModel::toggleCalendarLink,
+                                onToggleTaskLink = viewModel::toggleTaskLink,
                                 onSave = {
                                     if (!PermissionManager.hasNotificationPermission(this@AddAlarmActivity)) {
                                         PermissionManager.getNotificationPermission()?.let { perm ->

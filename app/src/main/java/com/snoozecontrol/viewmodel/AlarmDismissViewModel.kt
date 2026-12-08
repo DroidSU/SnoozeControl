@@ -7,15 +7,19 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.snoozecontrol.R
 import com.snoozecontrol.data.AlarmDao
+import com.snoozecontrol.data.TaskRepository
 import com.snoozecontrol.data.billing.BillingRepository
 import com.snoozecontrol.model.ChallengeType
+import com.snoozecontrol.model.DailyTaskItem
 import com.snoozecontrol.model.MathDifficulty
 import com.snoozecontrol.scheduler.AlarmScheduler
+import com.snoozecontrol.util.AppSettings
 import com.snoozecontrol.util.Quote
 import com.snoozecontrol.util.QuoteProvider
 import com.snoozecontrol.util.UpcomingAlarmNotificationManager
 import com.snoozecontrol.util.WeatherInfo
 import com.snoozecontrol.util.WeatherRepository
+import com.snoozecontrol.widget.SnoozeControlWidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,7 +51,9 @@ data class AlarmDismissUiState(
     val requiredShakes: Int = 35,
     val failedAttempts: Int = 0,
     val isProUser: Boolean = false,
-    val isDebugProEnabled: Boolean = false
+    val isDebugProEnabled: Boolean = false,
+    val todayTasks: List<DailyTaskItem> = emptyList(),
+    val tasksExplicitlyLinked: Boolean = false
 ) {
     val canSnooze: Boolean
         get() = snoozeCount < maxSnoozeCount && maxSnoozeCount > 0
@@ -60,6 +66,7 @@ data class AlarmDismissUiState(
 class AlarmDismissViewModel @Inject constructor(
     application: Application,
     private val alarmDao: AlarmDao,
+    private val taskRepository: TaskRepository,
     private val scheduler: AlarmScheduler,
     private val billingRepository: BillingRepository
 ) : AndroidViewModel(application) {
@@ -71,6 +78,7 @@ class AlarmDismissViewModel @Inject constructor(
     val weatherInfo = _weatherInfo.asStateFlow()
 
     init {
+        _uiState.update { it.copy(userName = AppSettings.getState(getApplication()).userName) }
         getCurrentWeather()
         observeBillingStatus()
     }
@@ -115,6 +123,7 @@ class AlarmDismissViewModel @Inject constructor(
 
     fun loadDismissChallenge(alarmId: Int) {
         viewModelScope.launch {
+            refreshTasksForAlarm(alarmId)
             val alarm = if (alarmId != -1) alarmDao.getAlarmById(alarmId) else null
             if (alarm != null) {
                 val snoozeDur = alarm.snoozeDurationMinutes
@@ -409,11 +418,34 @@ class AlarmDismissViewModel @Inject constructor(
             if (_weatherInfo.value == null) {
                 getCurrentWeather()
             }
+            refreshTasksForAlarm(alarmId)
 
             kotlinx.coroutines.delay(1500)
             _uiState.update {
                 it.copy(showMorningDashboard = true)
             }
+        }
+    }
+
+    private suspend fun refreshTasksForAlarm(alarmId: Int) {
+        val snapshot = taskRepository.getTasksForAlarmOnDate(alarmId)
+        _uiState.update {
+            it.copy(
+                todayTasks = snapshot.tasks,
+                tasksExplicitlyLinked = snapshot.isExplicitlyLinked
+            )
+        }
+    }
+
+    fun toggleDashboardTaskCompletion(task: DailyTaskItem) {
+        viewModelScope.launch {
+            taskRepository.setTaskCompleted(
+                taskId = task.id,
+                date = task.occurrenceDate,
+                completed = !task.isCompleted
+            )
+            refreshTasksForAlarm(_uiState.value.alarmId)
+            SnoozeControlWidgetUpdater.refreshAsync(getApplication())
         }
     }
 

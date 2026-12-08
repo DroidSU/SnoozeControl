@@ -18,6 +18,7 @@ import com.snoozecontrol.R
 import com.snoozecontrol.data.AlarmDatabase
 import com.snoozecontrol.model.AlarmItem
 import com.snoozecontrol.receiver.UpcomingAlarmReceiver
+import com.snoozecontrol.widget.SnoozeControlWidgetUpdater
 
 object UpcomingAlarmNotificationManager {
 
@@ -49,6 +50,7 @@ object UpcomingAlarmNotificationManager {
 
     fun updateUpcomingAlarmNotification(context: Context, nextAlarm: AlarmItem?) {
         try {
+            SnoozeControlWidgetUpdater.refreshAsync(context)
             val notificationManager =
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                     ?: return

@@ -6,11 +6,15 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.snoozecontrol.data.AlarmDao
+import com.snoozecontrol.data.TaskRepository
 import com.snoozecontrol.data.billing.BillingRepository
 import com.snoozecontrol.model.AlarmItem
+import com.snoozecontrol.model.CalendarSourceEntity
 import com.snoozecontrol.model.ChallengeType
 import com.snoozecontrol.model.MathDifficulty
+import com.snoozecontrol.model.TaskEntity
 import com.snoozecontrol.scheduler.AlarmScheduler
+import com.snoozecontrol.util.AppSettings
 import com.snoozecontrol.util.UpcomingAlarmNotificationManager
 import com.snoozecontrol.util.Utils
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -38,7 +42,11 @@ data class AddEditAlarmUiState(
     val isBedtimeReminderEnabled: Boolean = true,
     val isLoaded: Boolean = false,
     val isProUser: Boolean = false,
-    val isDebugProEnabled: Boolean = false
+    val isDebugProEnabled: Boolean = false,
+    val availableCalendars: List<CalendarSourceEntity> = emptyList(),
+    val availableManualTasks: List<TaskEntity> = emptyList(),
+    val linkedCalendarIds: Set<Long> = emptySet(),
+    val linkedTaskIds: Set<Long> = emptySet()
 ) {
     val final24Hour: Int
         get() = Utils.toHour24(hour12, isAm)
@@ -57,6 +65,7 @@ data class AddEditAlarmUiState(
 class AddEditAlarmViewModel @Inject constructor(
     application: Application,
     private val alarmDao: AlarmDao,
+    private val taskRepository: TaskRepository,
     private val scheduler: AlarmScheduler,
     private val billingRepository: BillingRepository
 ) : AndroidViewModel(application) {
@@ -66,6 +75,21 @@ class AddEditAlarmViewModel @Inject constructor(
 
     init {
         observeBillingStatus()
+        observeTasksAndCalendars()
+    }
+
+    private fun observeTasksAndCalendars() {
+        viewModelScope.launch {
+            taskRepository.observeCalendarSources().collect { calendars ->
+                _uiState.update { it.copy(availableCalendars = calendars) }
+            }
+        }
+        viewModelScope.launch {
+            taskRepository.observeAllTasksRaw().collect { tasks ->
+                val manual = tasks.filter { it.isManual }
+                _uiState.update { it.copy(availableManualTasks = manual) }
+            }
+        }
     }
 
     private fun observeBillingStatus() {
@@ -109,22 +133,33 @@ class AddEditAlarmViewModel @Inject constructor(
             val days = if (alarm.repeatDays.isBlank()) emptySet()
             else alarm.repeatDays.split(",").mapNotNull { it.trim().toIntOrNull() }.toSet()
 
-            _uiState.value = AddEditAlarmUiState(
-                alarmId = alarm.id,
-                currentStep = 1,
-                hour12 = hour12,
-                minute = alarm.minute,
-                isAm = isAm,
-                challengeType = alarm.challengeType,
-                mathDifficulty = alarm.mathDifficulty,
-                targetBarcode = barcodeResult ?: alarm.targetBarcode,
-                ringtoneUri = alarm.ringtoneUri,
-                ringtoneTitle = alarm.ringtoneTitle,
-                selectedDays = days,
-                snoozeDurationMinutes = alarm.snoozeDurationMinutes,
-                isBedtimeReminderEnabled = alarm.isBedtimeReminderEnabled,
-                isLoaded = true
-            )
+            _uiState.update {
+                it.copy(
+                    alarmId = alarm.id,
+                    currentStep = 1,
+                    hour12 = hour12,
+                    minute = alarm.minute,
+                    isAm = isAm,
+                    challengeType = alarm.challengeType,
+                    mathDifficulty = alarm.mathDifficulty,
+                    targetBarcode = barcodeResult ?: alarm.targetBarcode,
+                    ringtoneUri = alarm.ringtoneUri,
+                    ringtoneTitle = alarm.ringtoneTitle,
+                    selectedDays = days,
+                    snoozeDurationMinutes = alarm.snoozeDurationMinutes,
+                    isBedtimeReminderEnabled = alarm.isBedtimeReminderEnabled,
+                    isLoaded = true
+                )
+            }
+            viewModelScope.launch {
+                val (taskIds, calendarIds) = taskRepository.getLinksForAlarm(alarm.id)
+                _uiState.update {
+                    it.copy(
+                        linkedTaskIds = taskIds,
+                        linkedCalendarIds = calendarIds
+                    )
+                }
+            }
         } else {
             // Default time for new alarm (now + 1 min)
             val cal = Calendar.getInstance().apply { add(Calendar.MINUTE, 1) }
@@ -133,20 +168,23 @@ class AddEditAlarmViewModel @Inject constructor(
             val isAm = Utils.isAm(h24)
             val h12 = Utils.toHour12(h24)
 
-            _uiState.value = AddEditAlarmUiState(
-                alarmId = -1,
-                currentStep = 1,
-                hour12 = h12,
-                minute = min,
-                isAm = isAm,
-                challengeType = ChallengeType.MATH,
-                mathDifficulty = MathDifficulty.EASY,
-                targetBarcode = barcodeResult,
-                selectedDays = emptySet(),
-                snoozeDurationMinutes = 5,
-                isBedtimeReminderEnabled = true,
-                isLoaded = true
-            )
+            val defaultSnooze = AppSettings.getState(getApplication()).defaultSnoozeDurationMinutes
+            _uiState.update {
+                it.copy(
+                    alarmId = -1,
+                    currentStep = 1,
+                    hour12 = h12,
+                    minute = min,
+                    isAm = isAm,
+                    challengeType = ChallengeType.MATH,
+                    mathDifficulty = MathDifficulty.EASY,
+                    targetBarcode = barcodeResult,
+                    selectedDays = emptySet(),
+                    snoozeDurationMinutes = defaultSnooze,
+                    isBedtimeReminderEnabled = true,
+                    isLoaded = true
+                )
+            }
         }
     }
 
@@ -211,6 +249,28 @@ class AddEditAlarmViewModel @Inject constructor(
         _uiState.update { it.copy(isBedtimeReminderEnabled = enabled) }
     }
 
+    fun toggleCalendarLink(sourceId: Long) {
+        _uiState.update { state ->
+            val updated = if (sourceId in state.linkedCalendarIds) {
+                state.linkedCalendarIds - sourceId
+            } else {
+                state.linkedCalendarIds + sourceId
+            }
+            state.copy(linkedCalendarIds = updated)
+        }
+    }
+
+    fun toggleTaskLink(taskId: Long) {
+        _uiState.update { state ->
+            val updated = if (taskId in state.linkedTaskIds) {
+                state.linkedTaskIds - taskId
+            } else {
+                state.linkedTaskIds + taskId
+            }
+            state.copy(linkedTaskIds = updated)
+        }
+    }
+
     fun saveAlarm(context: Context, onSaved: () -> Unit) {
         val state = _uiState.value
         viewModelScope.launch {
@@ -230,13 +290,20 @@ class AddEditAlarmViewModel @Inject constructor(
                 isBedtimeReminderEnabled = state.isBedtimeReminderEnabled
             )
 
-            if (state.alarmId == -1) {
-                val newId = alarmDao.insertAlarm(alarmItem)
-                scheduler.schedule(alarmItem.copy(id = newId.toInt()))
+            val savedAlarmId = if (state.alarmId == -1) {
+                val newId = alarmDao.insertAlarm(alarmItem).toInt()
+                scheduler.schedule(alarmItem.copy(id = newId))
+                newId
             } else {
                 alarmDao.updateAlarm(alarmItem)
                 scheduler.schedule(alarmItem)
+                alarmItem.id
             }
+            taskRepository.replaceLinksForAlarm(
+                alarmId = savedAlarmId,
+                taskIds = state.linkedTaskIds,
+                calendarSourceIds = state.linkedCalendarIds
+            )
             UpcomingAlarmNotificationManager.refreshUpcomingNotification(getApplication())
             onSaved()
         }

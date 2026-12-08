@@ -55,4 +55,18 @@
     <!-- MainActivity -->
     <string name="snackbar_alarm_deleted">Alarm deleted</string>
     <string name="snackbar_undo">Undo</string>
+
+    <!-- Home Screen Widget -->
+    <string name="widget_name">Snooze Control Overview</string>
+    <string name="widget_description">Transparent widget showing live time, local weather, and today\'s pending tasks.</string>
+    <string name="widget_no_upcoming_alarm">No upcoming alarm</string>
+    <string name="widget_set_alarm">Set Alarm</string>
+    <string name="widget_no_tasks_today">All clear for today</string>
+    <string name="widget_add_task_hint">Tap to plan today\'s tasks</string>
+    <string name="widget_mark_task_done">Mark task completed</string>
+    <string name="widget_mark_task_undone">Mark task incomplete</string>
+    <string name="widget_refresh_desc">Refresh widget</string>
+    <string name="widget_add_alarm_desc">Add new alarm</string>
+    <string name="widget_pin_success">Widget added to your home screen!</string>
+    <string name="widget_pin_unsupported">Your launcher doesn\'t support one-tap pinning. Long-press your home screen, choose Widgets, and select Snooze Control.</string>
 </resources>

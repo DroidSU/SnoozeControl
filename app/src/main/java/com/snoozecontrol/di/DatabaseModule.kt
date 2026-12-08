@@ -3,6 +3,7 @@ package com.snoozecontrol.di
 import android.content.Context
 import com.snoozecontrol.data.AlarmDao
 import com.snoozecontrol.data.AlarmDatabase
+import com.snoozecontrol.data.TaskDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -28,5 +29,13 @@ object DatabaseModule {
         database: AlarmDatabase
     ): AlarmDao {
         return database.alarmDao()
+    }
+
+    @Provides
+    @Singleton
+    fun provideTaskDao(
+        database: AlarmDatabase
+    ): TaskDao {
+        return database.taskDao()
     }
 }

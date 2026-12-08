@@ -4,15 +4,19 @@ import android.content.Context
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,13 +38,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,24 +59,31 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.snoozecontrol.model.DailyTaskItem
+import com.snoozecontrol.ui.theme.LocalAppDarkTheme
 import com.snoozecontrol.ui.theme.SnoozeControlTheme
+import com.snoozecontrol.util.AppSettings
 import com.snoozecontrol.util.Quote
+import com.snoozecontrol.util.TemperatureUnit
 import com.snoozecontrol.util.WeatherInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +91,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -169,6 +187,9 @@ fun MorningDashboardScreen(
     isWeatherLoading: Boolean,
     quote: Quote,
     userName: String = "Sujoy",
+    tasks: List<DailyTaskItem> = emptyList(),
+    tasksExplicitlyLinked: Boolean = false,
+    onToggleTaskComplete: (DailyTaskItem) -> Unit = {},
     onStartDayClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -195,17 +216,21 @@ fun MorningDashboardScreen(
         }
     }
 
-    val actualUserName = remember(userName, context) {
-        if (userName.isNotBlank()) {
-            userName
-        } else {
-            val prefs = context.getSharedPreferences("user_prefs", Context.MODE_PRIVATE)
-            prefs.getString("user_name", "Sujoy") ?: "Sujoy"
-        }
+    val settingsState = if (isInPreview) {
+        null
+    } else {
+        AppSettings.observe(context).collectAsState().value
+    }
+    val temperatureUnit = settingsState?.temperatureUnit ?: TemperatureUnit.CELSIUS
+    val autoBriefingEnabled = settingsState?.morningVoiceBriefingEnabled ?: true
+
+    val actualUserName = remember(userName, settingsState?.userName) {
+        settingsState?.userName?.takeIf { it.isNotBlank() }
+            ?: userName.ifBlank { "Sujoy" }
     }
 
-    val weatherText = remember(weatherInfo, isWeatherLoading) {
-        if (weatherInfo != null) {
+    val weatherText = remember(weatherInfo, isWeatherLoading, temperatureUnit) {
+        if (weatherInfo != null && weatherInfo.isSuccess) {
             val icon = when {
                 weatherInfo.conditionText.contains("rain", ignoreCase = true) ||
                         weatherInfo.conditionText.contains("drizzle", ignoreCase = true) -> "🌧️"
@@ -216,11 +241,13 @@ fun MorningDashboardScreen(
                 weatherInfo.conditionText.contains("fog", ignoreCase = true) -> "🌫️"
                 else -> "☀️"
             }
-            "$icon ${weatherInfo.temperatureCelsius}°C · ${weatherInfo.conditionText}"
+            val formattedTemp =
+                AppSettings.formatTemperature(weatherInfo.temperatureCelsius, temperatureUnit)
+            "$icon $formattedTemp · ${weatherInfo.conditionText}"
         } else if (isWeatherLoading) {
             "☀️ Checking weather..."
         } else {
-            "☀️ 24°C · Clear"
+            "⛅ ${weatherInfo?.conditionText ?: "Weather unavailable"}"
         }
     }
 
@@ -238,16 +265,28 @@ fun MorningDashboardScreen(
         timeGreeting,
         actualUserName,
         currentDateText,
+        tasks,
+        temperatureUnit,
         isInPreview
     ) {
         {
             if (!isInPreview) {
-                val weatherBriefing = if (weatherInfo != null)
-                    "The current weather is ${weatherInfo.conditionText} with a temperature of ${weatherInfo.temperatureCelsius} degrees Celsius."
-                else
+                val weatherBriefing = if (weatherInfo != null && weatherInfo.isSuccess) {
+                    val tempValue =
+                        AppSettings.convertCelsius(weatherInfo.temperatureCelsius, temperatureUnit)
+                    val unitWord =
+                        if (temperatureUnit == TemperatureUnit.FAHRENHEIT) "Fahrenheit" else "Celsius"
+                    "The current weather is ${weatherInfo.conditionText} with a temperature of $tempValue degrees $unitWord."
+                } else {
                     ""
-                val textToSpeak =
-                    "$timeGreeting $actualUserName! Today is $currentDateText. $weatherBriefing Here is your daily quote: ${quote.text}. Have a wonderful day!"
+                }
+                val tasksBriefing = buildTasksBriefingSpeech(tasks)
+                val textToSpeak = listOf(
+                    "$timeGreeting $actualUserName! Today is $currentDateText.",
+                    weatherBriefing,
+                    tasksBriefing,
+                    "Here is your daily quote: ${quote.text}. Have a wonderful day!"
+                ).filter { it.isNotBlank() }.joinToString(" ")
 
                 TtsManager.speak(textToSpeak)
             }
@@ -273,8 +312,8 @@ fun MorningDashboardScreen(
         }
     }
 
-    LaunchedEffect(weatherInfo, isWeatherLoading, isInPreview) {
-        if (!isInPreview && !hasAutoPlayed) {
+    LaunchedEffect(weatherInfo, isWeatherLoading, isInPreview, autoBriefingEnabled) {
+        if (!isInPreview && autoBriefingEnabled && !hasAutoPlayed) {
             hasAutoPlayed = true
             startBriefing()
         }
@@ -291,35 +330,27 @@ fun MorningDashboardScreen(
         }
     }
 
-    val pulseScale = if (isSpeaking) {
-        val infiniteTransition = rememberInfiniteTransition(label = "pulseAudio")
-        infiniteTransition.animateFloat(
-            initialValue = 1f,
-            targetValue = 1.05f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(600, easing = EaseInOutSine),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "scale"
-        ).value
-    } else {
-        1f
+    val isDark = LocalAppDarkTheme.current
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val background = MaterialTheme.colorScheme.background
+    val backgroundBrush = remember(primaryContainer, background, isDark) {
+        Brush.verticalGradient(
+            colors = listOf(
+                primaryContainer.copy(alpha = if (isDark) 0.60f else 0.65f),
+                primaryContainer.copy(alpha = if (isDark) 0.20f else 0.25f),
+                background
+            )
+        )
     }
-
-    val isDark = isSystemInDarkTheme()
+    var dashboardVisible by remember { mutableStateOf(isInPreview) }
+    LaunchedEffect(Unit) {
+        dashboardVisible = true
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.60f else 0.65f),
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.20f else 0.25f),
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            )
+            .background(backgroundBrush)
     ) {
         Column(
             modifier = Modifier
@@ -327,18 +358,54 @@ fun MorningDashboardScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .padding(horizontal = 24.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Section: Hero Cards
+            // Top Section: Header Row + Hero Cards
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                        border = BorderStroke(
+                            0.5.dp,
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
+                        )
+                    ) {
+                        Text(
+                            text = "MORNING BRIEFING",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    BriefingSpeakerButton(
+                        isSpeaking = isSpeaking,
+                        onClick = toggleBriefing
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = dashboardVisible,
+                    enter = fadeIn(tween(420)) + slideInVertically(tween(420)) { it / 16 }
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
                 // 1. Hero Clock Card
                 Card(
                     modifier = Modifier
@@ -455,7 +522,14 @@ fun MorningDashboardScreen(
                     }
                 }
 
-                // 3. Inspirational Quote Card
+                        // 3. Today's Tasks Summary Card
+                        MorningTasksSummaryCard(
+                            tasks = tasks,
+                            tasksExplicitlyLinked = tasksExplicitlyLinked,
+                            onToggleTaskComplete = onToggleTaskComplete
+                        )
+
+                        // 4. Inspirational Quote Card
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -517,6 +591,8 @@ fun MorningDashboardScreen(
                         }
                     }
                 }
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(28.dp))
@@ -567,39 +643,253 @@ fun MorningDashboardScreen(
                 }
             }
         }
+    }
+}
 
-        // Top-Right Speaker Icon Button
-        IconButton(
-            onClick = toggleBriefing,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(top = 16.dp, end = 20.dp)
-                .scale(pulseScale)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = if (isSpeaking) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(
-                        alpha = 0.35f
-                    )
+@Composable
+private fun BriefingSpeakerButton(
+    isSpeaking: Boolean,
+    onClick: () -> Unit
+) {
+    val pulseScaleState = if (isSpeaking) {
+        val infiniteTransition = rememberInfiniteTransition(label = "pulseAudio")
+        infiniteTransition.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.05f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(600, easing = EaseInOutSine),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "scale"
+        )
+    } else {
+        null
+    }
+
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.graphicsLayer {
+            val scale = pulseScaleState?.value ?: 1f
+            scaleX = scale
+            scaleY = scale
+        }
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (isSpeaking) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface.copy(
+                alpha = 0.9f
+            ),
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(
+                    alpha = 0.28f
                 )
+            )
+        ) {
+            Box(
+                modifier = Modifier.padding(10.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier.padding(10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
+                Icon(
+                    imageVector = if (isSpeaking) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                    contentDescription = if (isSpeaking) "Turn off voice briefing" else "Play voice briefing",
+                    tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MorningTasksSummaryCard(
+    tasks: List<DailyTaskItem>,
+    tasksExplicitlyLinked: Boolean,
+    onToggleTaskComplete: (DailyTaskItem) -> Unit
+) {
+    var expandedTaskId by remember { mutableStateOf<Long?>(null) }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(4.dp, RoundedCornerShape(24.dp)),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        border = BorderStroke(
+            0.5.dp,
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = if (isSpeaking) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-                        contentDescription = if (isSpeaking) "Turn off voice briefing" else "Play voice briefing",
-                        tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp)
+                        imageVector = Icons.Default.Checklist,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (tasksExplicitlyLinked) "ALARM SCHEDULE" else "TODAY'S TASKS",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        letterSpacing = 1.sp
+                    )
+                }
+
+                if (tasks.isNotEmpty()) {
+                    val doneCount = tasks.count { it.isCompleted }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                    ) {
+                        Text(
+                            text = "$doneCount/${tasks.size} done",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            if (tasks.isEmpty()) {
+                Text(
+                    text = "No tasks scheduled for today.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                tasks.forEachIndexed { index, task ->
+                    val isExpanded = expandedTaskId == task.id
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (task.description.isNotBlank()) {
+                                    expandedTaskId = if (isExpanded) null else task.id
+                                }
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = task.isCompleted,
+                                onCheckedChange = { onToggleTaskComplete(task) }
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = task.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                                    color = if (task.isCompleted)
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    else
+                                        MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Schedule,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(12.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = task.formattedTimeRange(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (!task.sourceName.isNullOrBlank()) {
+                                        Text(
+                                            text = "· ${task.sourceName}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            if (task.description.isNotBlank()) {
+                                Icon(
+                                    imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = if (isExpanded) "Collapse details" else "Expand details",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(visible = isExpanded && task.description.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 42.dp, top = 6.dp, bottom = 4.dp)
+                            ) {
+                                Text(
+                                    text = task.description,
+                                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (index < tasks.lastIndex) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f)
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+internal fun buildTasksBriefingSpeech(tasks: List<DailyTaskItem>): String {
+    val active = tasks.filter { !it.isCompleted }
+    if (active.isEmpty()) return ""
+    return if (active.size == 1) {
+        val task = active.first()
+        val timePart = if (!task.isAllDay) {
+            " at ${task.formattedTimeRange().substringBefore(" –")}"
+        } else ""
+        "On your schedule today: ${task.title}$timePart."
+    } else {
+        val summaryList = active.take(4).joinToString(", ") { task ->
+            if (!task.isAllDay) "${task.title} at ${
+                task.formattedTimeRange().substringBefore(" –")
+            }"
+            else task.title
+        }
+        val extra = if (active.size > 4) " and ${active.size - 4} more" else ""
+        "You have ${active.size} tasks scheduled today: $summaryList$extra."
     }
 }
 
@@ -618,6 +908,24 @@ fun MorningDashboardScreenPreview() {
                 author = "Arthur Ashe"
             ),
             userName = "Sujoy",
+            tasks = listOf(
+                DailyTaskItem(
+                    id = 1,
+                    sourceId = 1,
+                    sourceName = "12-Week Powerlifting Peaking Plan",
+                    title = "W1D1: Squat Focus & Bench Volume",
+                    description = "1. Competition Squat: 4 x 6 @ 97.5 kg\n2. Touch-and-Go Bench: 4 x 8 @ 60-65 kg",
+                    location = null,
+                    occurrenceDate = LocalDate.now(),
+                    startTimeMinutes = 9 * 60,
+                    endTimeMinutes = 10 * 60 + 15,
+                    isAllDay = false,
+                    isManual = false,
+                    isCompleted = false,
+                    linkedAlarmIds = setOf(1)
+                )
+            ),
+            tasksExplicitlyLinked = true,
             onStartDayClick = {}
         )
     }

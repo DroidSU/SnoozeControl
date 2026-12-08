@@ -7,12 +7,24 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.snoozecontrol.util.AppSettings
+import com.snoozecontrol.util.AppThemeMode
+
+val LocalAppDarkTheme = compositionLocalOf { false }
 
 private val DarkColorScheme = darkColorScheme(
     primary = DarkPrimary,
@@ -66,26 +78,52 @@ private val LightColorScheme = lightColorScheme(
 
 @Composable
 fun SnoozeControlTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean? = null,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val systemDark = isSystemInDarkTheme()
+    val isInPreview = LocalInspectionMode.current
+    val context = LocalContext.current
 
-    val view = LocalView.current
-    if (!view.isInEditMode) {
-        SideEffect {
-            val window = (view.context as Activity).window
-            window.statusBarColor = colorScheme.background.toArgb()
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
+    val effectiveDarkTheme = if (darkTheme != null) {
+        darkTheme
+    } else if (isInPreview) {
+        systemDark
+    } else {
+        val settings by AppSettings.observe(context).collectAsState()
+        when (settings.themeMode) {
+            AppThemeMode.SYSTEM -> systemDark
+            AppThemeMode.LIGHT -> false
+            AppThemeMode.DARK -> true
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        var lastAppliedDark by remember(view) { mutableStateOf<Boolean?>(null) }
+        SideEffect {
+            if (lastAppliedDark != effectiveDarkTheme) {
+                val window = (view.context as? Activity)?.window
+                if (window != null) {
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = !effectiveDarkTheme
+                    controller.isAppearanceLightNavigationBars = !effectiveDarkTheme
+                    lastAppliedDark = effectiveDarkTheme
+                }
+            }
+        }
+    }
+
+    val colorScheme = if (effectiveDarkTheme) DarkColorScheme else LightColorScheme
+
+    CompositionLocalProvider(LocalAppDarkTheme provides effectiveDarkTheme) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            content = content
+        )
+    }
 }
 
 fun Modifier.appBackgroundGradient(

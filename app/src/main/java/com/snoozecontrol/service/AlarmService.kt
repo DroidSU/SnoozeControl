@@ -25,6 +25,7 @@ import com.snoozecontrol.data.AlarmDao
 import com.snoozecontrol.data.AlarmDatabase
 import com.snoozecontrol.receiver.AlarmReceiver
 import com.snoozecontrol.scheduler.AndroidAlarmScheduler
+import com.snoozecontrol.util.AppSettings
 import com.snoozecontrol.util.UpcomingAlarmNotificationManager
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -121,9 +122,12 @@ class AlarmService : Service() {
         serviceScope.launch(Dispatchers.IO) {
             val alarm = if (alarmId != -1) alarmDao.getAlarmById(alarmId) else null
             val customUriStr = alarm?.ringtoneUri
+            val settings = AppSettings.getState(this@AlarmService)
             withContext(Dispatchers.Main) {
-                playAlarmSound(customUriStr)
-                startVibration()
+                playAlarmSound(customUriStr, useCrescendo = settings.alarmCrescendoEnabled)
+                if (settings.alarmVibrationEnabled) {
+                    startVibration()
+                }
             }
         }
 
@@ -162,7 +166,10 @@ class AlarmService : Service() {
         }
     }
 
-    private fun playAlarmSound(customRingtoneUriStr: String? = null) {
+    private fun playAlarmSound(
+        customRingtoneUriStr: String? = null,
+        useCrescendo: Boolean = true
+    ) {
         if (mediaPlayer?.isPlaying == true) return
 
         val audioAttributes = AudioAttributes.Builder()
@@ -190,13 +197,14 @@ class AlarmService : Service() {
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
 
         val soundUri = customRingtoneUriStr?.let { Uri.parse(it) } ?: defaultUri
+        val startVol = if (useCrescendo) 0.2f else 1.0f
 
         try {
             val player = MediaPlayer().apply {
                 setAudioAttributes(audioAttributes)
                 setDataSource(this@AlarmService, soundUri)
                 isLooping = true
-                setVolume(0.2f, 0.2f) // Start soft for crescendo
+                setVolume(startVol, startVol) // Start soft for crescendo when enabled
                 prepare()
                 start()
             }
@@ -208,7 +216,7 @@ class AlarmService : Service() {
                     setAudioAttributes(audioAttributes)
                     setDataSource(this@AlarmService, defaultUri)
                     isLooping = true
-                    setVolume(0.2f, 0.2f)
+                    setVolume(startVol, startVol)
                     prepare()
                     start()
                 }
@@ -217,6 +225,8 @@ class AlarmService : Service() {
                 ex.printStackTrace()
             }
         }
+
+        if (!useCrescendo) return
 
         // Ramp volume up from 0.2 to 1.0 over 20 seconds (5 steps of 500ms)
         serviceScope.launch {
